@@ -24,8 +24,8 @@ alias vi=nvim
 alias vim=nvim
 
 bindkey -v
-# bindkey -s ^P "tmux-sessionizer\n"
-# bindkey -s ^O "tmux-sessionizer $HOME\n"
+bindkey -s ^P "tmux-sessionizer\n"
+bindkey -s ^O "tmux-sessionizer $HOME\n"
 
 export PATH="$HOME/.local/bin:$HOME/.luarocks/bin:$PATH"
 OS="$(uname)"
@@ -38,3 +38,6 @@ else
 fi
 
 eval "$(mise activate zsh)"
+
+# opencode
+export PATH=/home/agustin/.opencode/bin:$PATH

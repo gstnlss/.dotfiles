@@ -7,12 +7,14 @@ else
   # Hardcoded folders to always include
   declare -a hardcoded_folders=(
     "${HOME}/.config/opencode"
-    "${HOME}/Documents/ledger"
     # Add more hardcoded folders here
   )
 
   # Find folders in ~/Code
-  session_folders="$(find ~/Code -mindepth 2 -maxdepth 2 -type d 2> /dev/null)"
+  session_folders="$(find ~/Code -mindepth 1 -maxdepth 1 -type d 2> /dev/null)"
+
+  # Find folders in ~/Repos
+  repos_folders="$(find ~/Repos -mindepth 1 -maxdepth 1 -type d 2> /dev/null)"
 
   # Build the list: hardcoded folders + find results
   all_folders=""
@@ -21,7 +23,7 @@ else
       all_folders+="$folder"$'\n'
     fi
   done
-  all_folders+="$session_folders"
+  all_folders+="$session_folders"$'\n'"$repos_folders"
 
   selected="$(echo "$all_folders" | fzf)"
 fi
