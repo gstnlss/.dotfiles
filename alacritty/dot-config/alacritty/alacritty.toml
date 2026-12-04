@@ -16,7 +16,15 @@ bold_italic = { family = "Iosevka Nerd Font Mono", style = "Bold Italic" }
 
 [keyboard]
 bindings = [
-  { key = "F11", action = "ToggleFullscreen" }
+  { key = "F11", action = "ToggleFullscreen" },
+  # Alacritty implements the Kitty keyboard protocol but NOT xterm's
+  # modifyOtherKeys, which is the only mechanism tmux uses to request
+  # extended keys from the terminal. Emit CSI-u for the modified Enter keys
+  # so tmux (`terminal-features ',*:extkeys'` + `extended-keys-format csi-u`)
+  # parses them and forwards them to applications such as pi.
+  # Use the `mods` field: the `key = "S-Enter"` form is silently ignored.
+  { key = "Enter", mods = "Shift", chars = "\u001b[13;2u" },
+  { key = "Enter", mods = "Control", chars = "\u001b[13;5u" },
 ]
 
 [general]
