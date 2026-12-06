@@ -41,3 +41,6 @@ eval "$(mise activate zsh)"
 
 # opencode
 export PATH=/home/agustin/.opencode/bin:$PATH
+
+# cv4pve-cli completion
+[ -f "/home/agustin/.cv4pve/cli/completion.zsh" ] && source "/home/agustin/.cv4pve/cli/completion.zsh"
