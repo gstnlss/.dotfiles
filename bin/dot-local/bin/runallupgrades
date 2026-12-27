@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+#
+# runallupgrades - Upgrade dnf, flatpak and brew packages in one pass
+#
+# Usage: runallupgrades
+#
+# Runs the three package managers in a fixed order (dnf -> flatpak -> brew),
+# streaming their output, and prints a summary with the number of packages
+# upgraded by each one. A failure in one manager does not stop the others.
+#
+# Exit status: 0 when every available manager succeeded, 1 otherwise.
+
+set -uo pipefail
+
+readonly SEP='━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+
+log_dir=$(mktemp -d "${TMPDIR:-/tmp}/runallupgrades.XXXXXX") || {
+    echo "Could not create a temporary directory" >&2
+    exit 1
+}
+
+keep_logs=0
+
+cleanup() {
+    [[ $keep_logs -eq 0 ]] && rm -rf "$log_dir"
+}
+trap cleanup EXIT
+
+managers=()
+statuses=()
+counts=()
+
+record() {
+    managers+=("$1")
+    statuses+=("$2")
+    counts+=("$3")
+}
+
+plural() {
+    if [[ $1 -eq 1 ]]; then
+        echo "package"
+    else
+        echo "packages"
+    fi
+}
+
+banner() {
+    printf '\n%s\n%s\n%s\n' "$SEP" "$1" "$SEP"
+}
+
+run_logged() {
+    local log=$1
+    shift
+    "$@" 2>&1 | tee "$log"
+}
+
+# dnf4 lists every upgraded package below an "Upgraded:" header, dnf5 only
+# reports a count in the transaction summary.
+count_dnf() {
+    local n
+    n=$(awk '
+        /^Upgraded:/          { list = 1; next }
+        list && /^[[:space:]]*$/ { next }
+        list && /^[[:space:]]+/ { n++; next }
+        { list = 0 }
+        END                   { print n + 0 }
+    ' "$1")
+    if [[ $n -eq 0 ]]; then
+        n=$(awk '/^[[:space:]]*Upgrading:[[:space:]]+[0-9]+/ { print $2; exit }' "$1")
+    fi
+    echo "${n:-0}"
+}
+
+# flatpak numbers each operation it applies: " 1. [✓] org.foo stable u ..."
+count_flatpak() {
+    awk '/^[[:space:]]*[0-9]+\./ { n++ } END { print n + 0 }' "$1"
+}
+
+# brew has no stable machine-readable transaction output, so the number of
+# upgraded packages is the difference between outdated before and after.
+count_brew_outdated() {
+    brew outdated --quiet 2>/dev/null | wc -l
+}
+
+reboot_required=0
+
+# ── dnf ──────────────────────────────────────────────────────────────────────
+banner "🚀 dnf upgrade"
+if command -v dnf >/dev/null 2>&1; then
+    dnf_cmd=(dnf upgrade -y)
+    [[ $EUID -ne 0 ]] && dnf_cmd=(sudo "${dnf_cmd[@]}")
+
+    log="$log_dir/dnf.log"
+    if run_logged "$log" "${dnf_cmd[@]}"; then
+        status=ok
+    else
+        status=failed
+        keep_logs=1
+    fi
+
+    if command -v needs-restarting >/dev/null 2>&1 && ! needs-restarting -r >/dev/null 2>&1; then
+        reboot_required=1
+    fi
+
+    record dnf "$status" "$(count_dnf "$log")"
+else
+    echo "dnf not found, skipping"
+    record dnf skipped 0
+fi
+
+# ── flatpak ──────────────────────────────────────────────────────────────────
+banner "🚀 flatpak update"
+if command -v flatpak >/dev/null 2>&1; then
+    log="$log_dir/flatpak.log"
+    if run_logged "$log" flatpak update -y; then
+        status=ok
+    else
+        status=failed
+        keep_logs=1
+    fi
+    record flatpak "$status" "$(count_flatpak "$log")"
+else
+    echo "flatpak not found, skipping"
+    record flatpak skipped 0
+fi
+
+# ── brew ─────────────────────────────────────────────────────────────────────
+banner "🚀 brew upgrade"
+if command -v brew >/dev/null 2>&1; then
+    log="$log_dir/brew.log"
+    outdated_before=$(count_brew_outdated)
+    if run_logged "$log" brew upgrade; then
+        status=ok
+    else
+        status=failed
+        keep_logs=1
+    fi
+    outdated_after=$(count_brew_outdated)
+
+    count=$((outdated_before - outdated_after))
+    [[ $count -lt 0 ]] && count=0
+
+    record brew "$status" "$count"
+else
+    echo "brew not found, skipping"
+    record brew skipped 0
+fi
+
+# ── summary ──────────────────────────────────────────────────────────────────
+total=0
+failures=0
+
+banner "📦 upgrade summary"
+for i in "${!managers[@]}"; do
+    name=${managers[$i]}
+    count=${counts[$i]}
+
+    case ${statuses[$i]} in
+        ok)
+            icon="✅"
+            if [[ $count -gt 0 ]]; then
+                detail="$count $(plural "$count") upgraded"
+                total=$((total + count))
+            else
+                detail="already up to date"
+            fi
+            ;;
+        failed)
+            icon="❌"
+            detail="failed (log: $log_dir/$name.log)"
+            failures=$((failures + 1))
+            ;;
+        skipped)
+            icon="⏭️ "
+            detail="not installed"
+            ;;
+    esac
+
+    printf '  %-8s %s  %s\n' "$name" "$icon" "$detail"
+done
+
+printf '\n  Total: %d %s upgraded, %d %s\n' \
+    "$total" "$(plural "$total")" \
+    "$failures" "$([[ $failures -eq 1 ]] && echo failure || echo failures)"
+
+if [[ $reboot_required -eq 1 ]]; then
+    echo "  ⚠️  Reboot recommended (kernel or core packages changed)"
+fi
+
+if [[ $keep_logs -eq 1 ]]; then
+    echo "  📄 Logs kept in: $log_dir"
+fi
+
+[[ $failures -eq 0 ]] || exit 1
